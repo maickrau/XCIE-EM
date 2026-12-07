@@ -171,7 +171,7 @@ double bestGridVariantScore(const EMResult& result, const EMHelperVariables& hel
 TEST_SUITE("EM")
 {
 
-TEST_CASE("getHelpers indexes, coverages and adjacency" * doctest::should_fail())
+TEST_CASE("getHelpers indexes, coverages and adjacency")
 {
 	std::vector<CellMatch> matches {
 		makeMatch("c1", "X:100:A:G", false, 3),
@@ -196,32 +196,49 @@ TEST_CASE("getHelpers indexes, coverages and adjacency" * doctest::should_fail()
 	CHECK(helpers.variantWeight == std::vector<double> { 1, 1 });
 	SUBCASE("ref and alt counts of the same cell-variant pair are combined and duplicates summed")
 	{
-		REQUIRE(helpers.activeVariantsPerCell[0].size() == 2);
-		auto sortedEdges = helpers.activeVariantsPerCell[0];
+		REQUIRE(helpers.allVariantsPerCell[0].size() == 2);
+		auto sortedEdges = helpers.allVariantsPerCell[0];
 		std::sort(sortedEdges.begin(), sortedEdges.end());
 		CHECK(sortedEdges[0] == std::make_tuple<size_t, size_t, size_t>(0, 8, 2));
 		CHECK(sortedEdges[1] == std::make_tuple<size_t, size_t, size_t>(1, 1, 0));
-		REQUIRE(helpers.activeVariantsPerCell[1].size() == 1);
-		CHECK(helpers.activeVariantsPerCell[1][0] == std::make_tuple<size_t, size_t, size_t>(1, 0, 4));
-		REQUIRE(helpers.activeCellsPerVariant[0].size() == 1);
-		CHECK(helpers.activeCellsPerVariant[0][0] == std::make_tuple<size_t, size_t, size_t>(0, 8, 2));
-		REQUIRE(helpers.activeCellsPerVariant[1].size() == 2);
+		REQUIRE(helpers.allVariantsPerCell[1].size() == 1);
+		CHECK(helpers.allVariantsPerCell[1][0] == std::make_tuple<size_t, size_t, size_t>(1, 0, 4));
+		REQUIRE(helpers.allCellsPerVariant[0].size() == 1);
+		CHECK(helpers.allCellsPerVariant[0][0] == std::make_tuple<size_t, size_t, size_t>(0, 8, 2));
+		REQUIRE(helpers.allCellsPerVariant[1].size() == 2);
+	}
+	SUBCASE("monoallelic leaves are pruned from the active lists")
+	{
+		// c2 is a leaf with only alt reads on X:200; after removing it X:200 is a leaf with only ref
+		// reads in c1. c1 keeps X:100 which has both alleles.
+		CHECK(helpers.treeComponentCells == std::vector<bool> { false, true });
+		CHECK(helpers.treeComponentVariants == std::vector<bool> { false, true });
+		REQUIRE(helpers.activeVariantsPerCell[0].size() == 1);
+		CHECK(helpers.activeVariantsPerCell[0][0] == std::make_tuple<size_t, size_t, size_t>(0, 8, 2));
+		CHECK(helpers.activeVariantsPerCell[1].empty());
+		CHECK(helpers.activeCellsPerVariant[1].empty());
+		CHECK(helpers.treeComponentSeedVariants.empty());
 	}
 	SUBCASE("adjacency lists are mirror images")
 	{
-		size_t edges = 0;
-		for (size_t cell = 0; cell < helpers.numCells(); cell++)
+		for (bool active : { true, false })
 		{
-			for (const auto& t : helpers.activeVariantsPerCell[cell])
+			const auto& variantsPerCell = active ? helpers.activeVariantsPerCell : helpers.allVariantsPerCell;
+			const auto& cellsPerVariant = active ? helpers.activeCellsPerVariant : helpers.allCellsPerVariant;
+			size_t edges = 0;
+			for (size_t cell = 0; cell < helpers.numCells(); cell++)
 			{
-				edges += 1;
-				const auto& otherSide = helpers.activeCellsPerVariant[std::get<0>(t)];
-				CHECK(std::find(otherSide.begin(), otherSide.end(), std::make_tuple(cell, std::get<1>(t), std::get<2>(t))) != otherSide.end());
+				for (const auto& t : variantsPerCell[cell])
+				{
+					edges += 1;
+					const auto& otherSide = cellsPerVariant[std::get<0>(t)];
+					CHECK(std::find(otherSide.begin(), otherSide.end(), std::make_tuple(cell, std::get<1>(t), std::get<2>(t))) != otherSide.end());
+				}
 			}
+			size_t edges2 = 0;
+			for (const auto& list : cellsPerVariant) edges2 += list.size();
+			CHECK(edges == edges2);
 		}
-		size_t edges2 = 0;
-		for (const auto& list : helpers.activeCellsPerVariant) edges2 += list.size();
-		CHECK(edges == edges2);
 	}
 }
 
@@ -382,15 +399,18 @@ TEST_CASE("union find merge and find")
 	}
 }
 
-TEST_CASE("getCellLogProb sums logprob differences over the cell's variants" * doctest::should_fail())
+TEST_CASE("getCellLogProb sums logprob differences over the cell's variants")
 {
 	std::vector<CellMatch> matches {
 		makeMatch("c1", "X:100:A:G", false, 3),
 		makeMatch("c1", "X:100:A:G", true, 1),
 		makeMatch("c1", "X:200:A:G", true, 2),
 		makeMatch("c2", "X:200:A:G", false, 5),
+		// makes c1 - X:100 - c2 - X:200 a cycle so no leaves are pruned
+		makeMatch("c2", "X:100:A:G", true, 1),
 	};
 	EMHelperVariables helpers = getHelpers(matches, {});
+	REQUIRE(helpers.activeVariantsPerCell[helpers.cellNameToIndex.at("c1")].size() == 2);
 	EMResult result = initializeResult(helpers);
 	const size_t v1 = helpers.variantNameToIndex.at("X:100:A:G");
 	const size_t v2 = helpers.variantNameToIndex.at("X:200:A:G");
@@ -406,8 +426,8 @@ TEST_CASE("getCellLogProb sums logprob differences over the cell's variants" * d
 	const double Ce = 0.05;
 	auto term = [&](size_t n, double c, double Xe, bool active) { return logprob(n, f, c, Ce, Xe, 1, active) - logprob(0, f, c, Ce, Xe, 1, active); };
 	// mat active: v1 ref is on mat (active), v2 ref is on pat (inactive) so v2 alt is active
-	double expectedMat = term(3, 4, 0.1, true) + term(1, 4, 0.1, false) + term(2, 7, 0.2, true);
-	double expectedPat = term(3, 4, 0.1, false) + term(1, 4, 0.1, true) + term(2, 7, 0.2, false);
+	double expectedMat = term(3, 5, 0.1, true) + term(1, 5, 0.1, false) + term(2, 7, 0.2, true);
+	double expectedPat = term(3, 5, 0.1, false) + term(1, 5, 0.1, true) + term(2, 7, 0.2, false);
 	CHECK(getCellLogProb(result, helpers, c1, Ce, true, ignoreNothing) == doctest::Approx(expectedMat));
 	CHECK(getCellLogProb(result, helpers, c1, Ce, false, ignoreNothing) == doctest::Approx(expectedPat));
 	CHECK(expectedMat > expectedPat);
@@ -415,29 +435,32 @@ TEST_CASE("getCellLogProb sums logprob differences over the cell's variants" * d
 	{
 		std::vector<bool> ignoreV2 { false, false };
 		ignoreV2[v2] = true;
-		CHECK(getCellLogProb(result, helpers, c1, Ce, true, ignoreV2) == doctest::Approx(term(3, 4, 0.1, true) + term(1, 4, 0.1, false)));
+		CHECK(getCellLogProb(result, helpers, c1, Ce, true, ignoreV2) == doctest::Approx(term(3, 5, 0.1, true) + term(1, 5, 0.1, false)));
 		std::vector<bool> ignoreAll { true, true };
 		CHECK(getCellLogProb(result, helpers, c1, Ce, true, ignoreAll) == 0);
 	}
 	SUBCASE("variant weights scale the contribution")
 	{
 		EMHelperVariables weighted = getHelpers(matches, { std::make_tuple<size_t, size_t, double>(150, 250, 0.1) });
-		double expectedWeighted = term(3, 4, 0.1, true) + term(1, 4, 0.1, false) + 0.1 * term(2, 7, 0.2, true);
+		double expectedWeighted = term(3, 5, 0.1, true) + term(1, 5, 0.1, false) + 0.1 * term(2, 7, 0.2, true);
 		CHECK(getCellLogProb(result, weighted, c1, Ce, true, ignoreNothing) == doctest::Approx(expectedWeighted));
 	}
 }
 
-TEST_CASE("getVariantLogProbs sums logprob differences over the variant's cells" * doctest::should_fail())
+TEST_CASE("getVariantLogProbs sums logprob differences over the variant's cells")
 {
 	std::vector<CellMatch> matches {
 		makeMatch("c1", "X:100:A:G", false, 3),
 		makeMatch("c1", "X:100:A:G", true, 1),
 		makeMatch("c2", "X:100:A:G", true, 4),
 		makeMatch("c2", "X:200:A:G", false, 2),
+		// makes c1 - X:100 - c2 - X:200 a cycle so no leaves are pruned
+		makeMatch("c1", "X:200:A:G", false, 1),
 	};
 	EMHelperVariables helpers = getHelpers(matches, {});
 	EMResult result = initializeResult(helpers);
 	const size_t v1 = helpers.variantNameToIndex.at("X:100:A:G");
+	REQUIRE(helpers.activeCellsPerVariant[v1].size() == 2);
 	const size_t c1 = helpers.cellNameToIndex.at("c1");
 	const size_t c2 = helpers.cellNameToIndex.at("c2");
 	result.cellIsMatActive[c1] = true;
@@ -518,19 +541,28 @@ TEST_CASE("cell and variant log likelihoods are concave in the escape fraction")
 	}
 }
 
-TEST_CASE("binarySearchOptimalCe analytic optimum" * doctest::should_fail())
+TEST_CASE("binarySearchOptimalCe analytic optimum")
 {
 	// One cell, one variant, Xe at its minimum. With a active and b inactive reads
 	// the likelihood a*log(1-E/2) + b*log(E/2) is maximized at E = 2b/(a+b),
 	// and E = 1 - (1-Ce)(1-Xe) gives Ce = 1 - (1-E)/(1-Xe).
 	auto check = [](size_t activeReads, size_t inactiveReads, double expectedCe)
 	{
+		// two cells and two variants with identical counts on every edge: a cycle, so nothing is
+		// pruned, and summing two identical edges doesn't move the optimum
 		std::vector<CellMatch> matches;
-		if (activeReads > 0) matches.push_back(makeMatch("c", "X:1:A:G", false, activeReads));
-		if (inactiveReads > 0) matches.push_back(makeMatch("c", "X:1:A:G", true, inactiveReads));
+		for (const std::string cell : { "c", "d" })
+		{
+			for (const std::string variant : { "X:1:A:G", "X:2:A:G" })
+			{
+				if (activeReads > 0) matches.push_back(makeMatch(cell, variant, false, activeReads));
+				if (inactiveReads > 0) matches.push_back(makeMatch(cell, variant, true, inactiveReads));
+			}
+		}
 		EMHelperVariables helpers = getHelpers(matches, {});
+		REQUIRE(helpers.activeVariantsPerCell[0].size() == 2);
 		EMResult result = makeResult(helpers, true, escapeBoundary, true, 0.5);
-		std::vector<bool> ignoreNothing { false };
+		std::vector<bool> ignoreNothing { false, false };
 		double Ce = binarySearchOptimalCe(result, helpers, 0, true, ignoreNothing);
 		INFO("active ", activeReads, " inactive ", inactiveReads);
 		CHECK(Ce == doctest::Approx(expectedCe).epsilon(0.0015).scale(1));
@@ -549,14 +581,23 @@ TEST_CASE("binarySearchOptimalCe analytic optimum" * doctest::should_fail())
 	check(10, 0, escapeBoundary);
 }
 
-TEST_CASE("binarySearchOptimalXe analytic optimum" * doctest::should_fail())
+TEST_CASE("binarySearchOptimalXe analytic optimum")
 {
 	auto check = [](size_t activeReads, size_t inactiveReads, double expectedXe)
 	{
+		// two cells and two variants with identical counts on every edge: a cycle, so nothing is
+		// pruned, and summing two identical edges doesn't move the optimum
 		std::vector<CellMatch> matches;
-		if (activeReads > 0) matches.push_back(makeMatch("c", "X:1:A:G", false, activeReads));
-		if (inactiveReads > 0) matches.push_back(makeMatch("c", "X:1:A:G", true, inactiveReads));
+		for (const std::string cell : { "c", "d" })
+		{
+			for (const std::string variant : { "X:1:A:G", "X:2:A:G" })
+			{
+				if (activeReads > 0) matches.push_back(makeMatch(cell, variant, false, activeReads));
+				if (inactiveReads > 0) matches.push_back(makeMatch(cell, variant, true, inactiveReads));
+			}
+		}
 		EMHelperVariables helpers = getHelpers(matches, {});
+		REQUIRE(helpers.activeVariantsPerCell[0].size() == 2);
 		EMResult result = makeResult(helpers, true, 0.5, true, escapeBoundary);
 		double Xe = binarySearchOptimalXe(result, helpers, 0, true);
 		INFO("active ", activeReads, " inactive ", inactiveReads);
@@ -1189,17 +1230,6 @@ TEST_CASE("runEM with an XIST weighted variant expressed from the inactive chrX"
 	// the XIST variant is phased so that its expressed allele is on the inactive chrX,
 	// which is the same phase as the simulated truth since the reads were swapped
 	CHECK((variants[0] != data.variantIsMatRef[0]) == flip);
-}
-
-TEST_CASE("runEM on a single cell and variant" * doctest::should_fail())
-{
-	std::vector<CellMatch> matches { makeMatch("c", "X:1:A:G", false, 5) };
-	EMOutput output = runEM(matches, {}, 0, 20, 0.95, 1, {});
-	REQUIRE(output.helpers.numVariants() == 1);
-	REQUIRE(output.helpers.numCells() == 1);
-	CHECK(output.result.variantIsMatRef[0] == output.result.cellIsMatActive[0]);
-	CHECK(output.additions.variantPhaseConfidence[0] > 0);
-	CHECK(output.additions.cellActiveConfidence[0] > 0);
 }
 
 TEST_CASE("runEM on the simulated test data gives nonnegative confidences")
