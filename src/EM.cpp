@@ -195,6 +195,10 @@ double getCellLogProbDerivative(const EMResult& result, const EMHelperVariables&
 		{
 			derivativeSum += logprobDerivativeCe(altCount, Ce, Xe, weight, !activeMatchPhase);
 		}
+		if (helpers.cellExtraTreeComponentMatches[variant] > 0)
+		{
+			derivativeSum += logprobDerivativeCe(helpers.cellExtraTreeComponentMatches[variant], Ce, escapeBoundary, weight, true);
+		}
 	}
 	return derivativeSum;
 }
@@ -227,6 +231,10 @@ double getCellLogProb(const EMResult& result, const EMHelperVariables& helpers, 
 		{
 			logProbSum += logprob(altCount, f_j, c_i, Ce, Xe, weight, !activeMatchPhase) - logprob(0, f_j, c_i, Ce, Xe, weight, !activeMatchPhase);
 		}
+		if (helpers.cellExtraTreeComponentMatches[variant] > 0)
+		{
+			logProbSum += logprob(helpers.cellExtraTreeComponentMatches[variant], f_j, helpers.cellExtraTreeComponentMatches[variant], Ce, escapeBoundary, weight, true) - logprob(0, f_j, helpers.cellExtraTreeComponentMatches[variant], Ce, escapeBoundary, weight, true);
+		}
 	}
 	return logProbSum;
 }
@@ -250,6 +258,10 @@ double getVariantLogProbDerivative(const EMResult& result, const EMHelperVariabl
 		if (altCount > 0)
 		{
 			derivativeSum += logprobDerivativeXe(altCount, Ce, Xe, weight, !activeMatchPhase);
+		}
+		if (helpers.variantExtraTreeComponentMatches[variant] > 0)
+		{
+			derivativeSum += logprobDerivativeXe(helpers.variantExtraTreeComponentMatches[variant], escapeBoundary, Xe, weight, true);
 		}
 	}
 	return derivativeSum;
@@ -276,6 +288,10 @@ double getVariantLogProbs(const EMResult& result, const EMHelperVariables& helpe
 		if (altCount > 0)
 		{
 			logProbSum += logprob(altCount, f_j, c_i, Ce, Xe, weight, !activeMatchPhase) - logprob(0, f_j, c_i, Ce, Xe, weight, !activeMatchPhase);
+		}
+		if (helpers.variantExtraTreeComponentMatches[variant] > 0)
+		{
+			logProbSum += logprob(helpers.variantExtraTreeComponentMatches[variant], (double)helpers.variantExtraTreeComponentMatches[variant]/(double)helpers.totalCoverage, c_i, escapeBoundary, Xe, weight, true) - logprob(0, (double)helpers.variantExtraTreeComponentMatches[variant]/(double)helpers.totalCoverage, c_i, escapeBoundary, Xe, weight, true);
 		}
 	}
 	return logProbSum;
@@ -543,6 +559,32 @@ double getNonnormalizedTotalLogProb(const EMResult& result, const EMHelperVariab
 		const bool variantIsMat = result.variantIsMatRef[variant];
 		const double weight = std::fabs(helpers.variantWeight[variant]);
 		const bool flipXISTPhase = helpers.variantWeight[variant] < 0;
+		for (const auto& t : helpers.allCellsPerVariant[variant])
+		{
+			const size_t cell = std::get<0>(t);
+			const size_t refCount = std::get<1>(t);
+			const size_t altCount = std::get<2>(t);
+			const double Ce = result.cellEscapeFraction[cell];
+			const bool cellIsMat = result.cellIsMatActive[cell];
+			const double f_j = helpers.cellCoverageFraction[cell];
+			if (refCount > 0) total += logprob(refCount, f_j, c_i, Ce, Xe, weight, flipXISTPhase ^ (variantIsMat == cellIsMat)) - logprob(0, f_j, c_i, Ce, Xe, weight, flipXISTPhase ^ (variantIsMat == cellIsMat));
+			if (altCount > 0) total += logprob(altCount, f_j, c_i, Ce, Xe, weight, flipXISTPhase ^ (variantIsMat != cellIsMat)) - logprob(0, f_j, c_i, Ce, Xe, weight, flipXISTPhase ^ (variantIsMat != cellIsMat));
+		}
+	}
+	return total;
+}
+
+double getNonnormalizedTotalLogProbNoTrees(const EMResult& result, const EMHelperVariables& helpers, const std::vector<bool>& ignoreTheseVariantsForNow)
+{
+	double total = 0;
+	for (size_t variant = 0; variant < result.variantIsMatRef.size(); variant++)
+	{
+		if (ignoreTheseVariantsForNow[variant]) continue;
+		const double Xe = result.variantEscapeFraction.at(variant);
+		const double c_i = helpers.variantCoverage.at(variant);
+		const bool variantIsMat = result.variantIsMatRef[variant];
+		const double weight = std::fabs(helpers.variantWeight[variant]);
+		const bool flipXISTPhase = helpers.variantWeight[variant] < 0;
 		for (const auto& t : helpers.activeCellsPerVariant[variant])
 		{
 			const size_t cell = std::get<0>(t);
@@ -553,6 +595,10 @@ double getNonnormalizedTotalLogProb(const EMResult& result, const EMHelperVariab
 			const double f_j = helpers.cellCoverageFraction[cell];
 			if (refCount > 0) total += logprob(refCount, f_j, c_i, Ce, Xe, weight, flipXISTPhase ^ (variantIsMat == cellIsMat)) - logprob(0, f_j, c_i, Ce, Xe, weight, flipXISTPhase ^ (variantIsMat == cellIsMat));
 			if (altCount > 0) total += logprob(altCount, f_j, c_i, Ce, Xe, weight, flipXISTPhase ^ (variantIsMat != cellIsMat)) - logprob(0, f_j, c_i, Ce, Xe, weight, flipXISTPhase ^ (variantIsMat != cellIsMat));
+		}
+		if (helpers.variantExtraTreeComponentMatches[variant] > 0)
+		{
+			total += logprob(helpers.variantExtraTreeComponentMatches[variant], (double)helpers.variantExtraTreeComponentMatches[variant]/(double)helpers.totalCoverage, c_i, escapeBoundary, Xe, weight, true) - logprob(0, (double)helpers.variantExtraTreeComponentMatches[variant]/(double)helpers.totalCoverage, c_i, escapeBoundary, Xe, weight, true);
 		}
 	}
 	return total;
@@ -568,6 +614,18 @@ double getTotalLogProb(const EMResult& result, const EMHelperVariables& helpers)
 	std::vector<bool> empty;
 	empty.resize(helpers.numVariants(), false);
 	return getNonnormalizedTotalLogProb(result, helpers, empty);
+}
+
+double getTotalLogProbNoTrees(const EMResult& result, const EMHelperVariables& helpers, const std::vector<bool>& ignoreTheseVariantsForNow)
+{
+	return getNonnormalizedTotalLogProbNoTrees(result, helpers, ignoreTheseVariantsForNow);
+}
+
+double getTotalLogProbNoTrees(const EMResult& result, const EMHelperVariables& helpers)
+{
+	std::vector<bool> empty;
+	empty.resize(helpers.numVariants(), false);
+	return getNonnormalizedTotalLogProbNoTrees(result, helpers, empty);
 }
 
 std::pair<double, double> getVariantEscapeConfidenceInterval(const EMResult& result, const EMHelperVariables& helpers, const size_t variantIndex, const double escapePointEstimate, const bool matRef, const double confidenceIntervalWidth)
@@ -628,6 +686,128 @@ std::pair<double, double> getCellEscapeConfidenceInterval(const EMResult& result
 	return std::make_pair(minResult, maxResult);
 }
 
+void filterOutAcyclicBranches(std::vector<std::vector<std::tuple<size_t, size_t, size_t>>>& activeCellsPerVariant, std::vector<std::vector<std::tuple<size_t, size_t, size_t>>>& activeVariantsPerCell, std::vector<size_t>& treeComponentSeedVariants, std::vector<bool>& treeComponentVariants, std::vector<bool>& treeComponentCells)
+{
+	std::vector<bool> variantInitiallyHadCoverage;
+	variantInitiallyHadCoverage.resize(activeCellsPerVariant.size(), false);
+	for (size_t i = 0; i < activeCellsPerVariant.size(); i++)
+	{
+		if (activeCellsPerVariant[i].size() > 0) variantInitiallyHadCoverage[i] = true;
+	}
+	std::vector<size_t> variantComponent;
+	for (size_t i = 0; i < activeCellsPerVariant.size(); i++)
+	{
+		variantComponent.emplace_back(i);
+	}
+	for (size_t cell = 0; cell < activeVariantsPerCell.size(); cell++)
+	{
+		for (size_t i = 1; i < activeVariantsPerCell[cell].size(); i++)
+		{
+			size_t leftVariant = std::get<0>(activeVariantsPerCell[cell][0]);
+			size_t rightVariant = std::get<0>(activeVariantsPerCell[cell][i]);
+			merge(variantComponent, leftVariant, rightVariant);
+		}
+	}
+	std::unordered_set<size_t> components;
+	for (size_t i = 0; i < variantComponent.size(); i++)
+	{
+		components.insert(find(variantComponent, i));
+	}
+	std::vector<size_t> checkVariants;
+	std::vector<size_t> checkCells;
+	for (size_t i = 0; i < activeCellsPerVariant.size(); i++)
+	{
+		assert(!treeComponentVariants[i]);
+		if (activeCellsPerVariant[i].size() != 1) continue;
+		checkVariants.emplace_back(i);
+	}
+	for (size_t i = 0; i < activeVariantsPerCell.size(); i++)
+	{
+		assert(!treeComponentCells[i]);
+		if (activeVariantsPerCell[i].size() != 1) continue;
+		checkCells.emplace_back(i);
+	}
+	while (true)
+	{
+		if (checkCells.size() == 0 && checkVariants.size() == 0) break;
+		if (checkCells.size() > 0)
+		{
+			size_t cell = checkCells.back();
+			checkCells.pop_back();
+			if (activeVariantsPerCell[cell].size() != 1) continue;
+			if (std::get<1>(activeVariantsPerCell[cell][0]) > 0 && std::get<2>(activeVariantsPerCell[cell][0]) > 0) continue;
+			size_t variant = std::get<0>(activeVariantsPerCell[cell][0]);
+			bool found = false;
+			assert(activeCellsPerVariant[variant].size() >= 1);
+			for (size_t i = 0; i < activeCellsPerVariant[variant].size(); i++)
+			{
+				if (std::get<0>(activeCellsPerVariant[variant][i]) != cell) continue;
+				if (std::get<1>(activeCellsPerVariant[variant][i]) != std::get<1>(activeVariantsPerCell[cell][0])) continue;
+				if (std::get<2>(activeCellsPerVariant[variant][i]) != std::get<2>(activeVariantsPerCell[cell][0])) continue;
+				std::swap(activeCellsPerVariant[variant][i], activeCellsPerVariant[variant].back());
+				activeCellsPerVariant[variant].pop_back();
+				assert(!treeComponentVariants[variant]);
+				if (activeCellsPerVariant[variant].size() == 0) treeComponentVariants[variant] = true;
+				found = true;
+				break;
+			}
+			assert(found);
+			activeVariantsPerCell[cell].pop_back();
+			assert(!treeComponentCells[cell]);
+			treeComponentCells[cell] = true;
+			if (activeCellsPerVariant[variant].size() == 1) checkVariants.emplace_back(variant);
+			continue;
+		}
+		if (checkVariants.size() > 0)
+		{
+			size_t variant = checkVariants.back();
+			checkVariants.pop_back();
+			if (activeCellsPerVariant[variant].size() != 1) continue;
+			if (std::get<1>(activeCellsPerVariant[variant][0]) > 0 && std::get<2>(activeCellsPerVariant[variant][0]) > 0) continue;
+			size_t cell = std::get<0>(activeCellsPerVariant[variant][0]);
+			bool found = false;
+			assert(activeVariantsPerCell[cell].size() >= 1);
+			for (size_t i = 0; i < activeVariantsPerCell[cell].size(); i++)
+			{
+				if (std::get<0>(activeVariantsPerCell[cell][i]) != variant) continue;
+				if (std::get<1>(activeVariantsPerCell[cell][i]) != std::get<1>(activeCellsPerVariant[variant][0])) continue;
+				if (std::get<2>(activeVariantsPerCell[cell][i]) != std::get<2>(activeCellsPerVariant[variant][0])) continue;
+				std::swap(activeVariantsPerCell[cell][i], activeVariantsPerCell[cell].back());
+				activeVariantsPerCell[cell].pop_back();
+				assert(!treeComponentCells[cell]);
+				if (activeVariantsPerCell[cell].size() == 0) treeComponentCells[cell] = true;
+				found = true;
+				break;
+			}
+			assert(found);
+			activeCellsPerVariant[variant].pop_back();
+			assert(!treeComponentVariants[variant]);
+			treeComponentVariants[variant] = true;
+			if (activeVariantsPerCell[cell].size() == 1) checkCells.emplace_back(cell);
+			continue;
+		}
+	}
+	std::unordered_set<size_t> coveredComponents;
+	for (size_t i = 0; i < activeCellsPerVariant.size(); i++)
+	{
+		if (activeCellsPerVariant[i].size() > 0)
+		{
+			coveredComponents.insert(variantComponent[i]);
+		}
+	}
+	for (size_t i = 0; i < activeCellsPerVariant.size(); i++)
+	{
+		if (activeCellsPerVariant[i].size() == 0 && variantInitiallyHadCoverage[i])
+		{
+			if (coveredComponents.count(variantComponent[i]) == 0)
+			{
+				treeComponentSeedVariants.emplace_back(i);
+				coveredComponents.insert(variantComponent[i]);
+			}
+		}
+	}
+}
+
 EMHelperVariables getHelpers(const std::vector<CellMatch>& cellMatches, const std::vector<std::tuple<size_t, size_t, double>>& regionWeights)
 {
 	EMHelperVariables helpers;
@@ -645,10 +825,16 @@ EMHelperVariables getHelpers(const std::vector<CellMatch>& cellMatches, const st
 		}
 	}
 	helpers.activeCellsPerVariant.resize(helpers.numVariants());
+	helpers.allCellsPerVariant.resize(helpers.numVariants());
+	helpers.allVariantsPerCell.resize(helpers.numCells());
 	helpers.activeVariantsPerCell.resize(helpers.numCells());
 	helpers.variantCoverage.resize(helpers.numVariants(), 0);
 	helpers.cellCoverage.resize(helpers.numCells(), 0);
 	helpers.cellCoverageFraction.resize(helpers.numCells(), 0);
+	helpers.variantExtraTreeComponentMatches.resize(helpers.numVariants(), 0);
+	helpers.cellExtraTreeComponentMatches.resize(helpers.numVariants(), 0);
+	helpers.treeComponentVariants.resize(helpers.numVariants(), false);
+	helpers.treeComponentCells.resize(helpers.numCells(), false);
 	std::vector<std::unordered_map<size_t, std::pair<size_t, size_t>>> cellVariantRefAltCount;
 	cellVariantRefAltCount.resize(helpers.numCells());
 	for (const auto& t : cellMatches)
@@ -674,19 +860,38 @@ EMHelperVariables getHelpers(const std::vector<CellMatch>& cellMatches, const st
 			const size_t refCount = pair.second.first;
 			const size_t altCount = pair.second.second;
 			helpers.activeCellsPerVariant[variant].emplace_back(cell, refCount, altCount);
+			helpers.allCellsPerVariant[variant].emplace_back(cell, refCount, altCount);
 			helpers.activeVariantsPerCell[cell].emplace_back(variant, refCount, altCount);
+			helpers.allVariantsPerCell[cell].emplace_back(variant, refCount, altCount);
 		}
 	}
-	size_t totalCoverage = 0;
+	filterOutAcyclicBranches(helpers.activeCellsPerVariant, helpers.activeVariantsPerCell, helpers.treeComponentSeedVariants, helpers.treeComponentVariants, helpers.treeComponentCells);
+	for (size_t cell = 0; cell < helpers.allVariantsPerCell.size(); cell++)
+	{
+		for (auto t : helpers.allVariantsPerCell[cell])
+		{
+			size_t variant = std::get<0>(t);
+			size_t coverage = std::get<1>(t) + std::get<2>(t);
+			if (helpers.treeComponentCells[cell] && !helpers.treeComponentVariants[variant])
+			{
+				helpers.variantExtraTreeComponentMatches[variant] += coverage;
+			}
+			if (!helpers.treeComponentCells[cell] && helpers.treeComponentVariants[variant])
+			{
+				helpers.cellExtraTreeComponentMatches[variant] += coverage;
+			}
+		}
+	}
+	helpers.totalCoverage = 0;
 	for (const auto& t : cellMatches)
 	{
 		const size_t cellIndex = helpers.cellNameToIndex.at(t.cell);
-		totalCoverage += t.count;
+		helpers.totalCoverage += t.count;
 		helpers.cellCoverageFraction[cellIndex] += t.count;
 	}
 	for (size_t cell = 0; cell < helpers.cellCoverageFraction.size(); cell++)
 	{
-		helpers.cellCoverageFraction[cell] /= (double)totalCoverage;
+		helpers.cellCoverageFraction[cell] /= (double)helpers.totalCoverage;
 	}
 	helpers.variantWeight.resize(helpers.numVariants(), 1);
 	for (auto pair : helpers.variantNameToIndex)
@@ -710,7 +915,7 @@ void getMaximumLikelihoodEM(EMResult& result, const std::vector<CellMatch>& cell
 	assert(result.cellIsMatActive.size() == helpers.numCells());
 	assert(result.cellEscapeFraction.size() == helpers.numCells());
 	size_t iteration = 0;
-	double logprob = getTotalLogProb(result, helpers);
+	double logprob = getTotalLogProbNoTrees(result, helpers);
 	Logger::Log.log(Logger::LogLevel::DetailedDebugInfo) << "initial non-normalized log likelihood sum " << logprob << std::endl;
 	NoiseMaker noise;
 	noise.initializeSeed(noiseSeed);
@@ -734,13 +939,13 @@ void getMaximumLikelihoodEM(EMResult& result, const std::vector<CellMatch>& cell
 		bool variantChanged = maximizeVariantStates(result, cache, forcedPhases, helpers, ignoreNothing, noise);
 		if (variantChanged)
 		{
-			logprob = getTotalLogProb(result, helpers, ignoreNothing);
+			logprob = getTotalLogProbNoTrees(result, helpers, ignoreNothing);
 			Logger::Log.log(Logger::LogLevel::DetailedDebugInfo) << "iteration " << iteration << " non-normalized log likelihood sum " << logprob << std::endl;
 		}
 		bool cellChanged = maximizeCellStates(result, cache, helpers, ignoreNothing, noise);
 		if (cellChanged)
 		{
-			logprob = getTotalLogProb(result, helpers, ignoreNothing);
+			logprob = getTotalLogProbNoTrees(result, helpers, ignoreNothing);
 			Logger::Log.log(Logger::LogLevel::DetailedDebugInfo) << "iteration " << iteration << " non-normalized log likelihood sum " << logprob << std::endl;
 		}
 		iteration += 1;
@@ -755,7 +960,7 @@ void getMaximumLikelihoodEM(EMResult& result, const std::vector<CellMatch>& cell
 		}
 		noise.magnitude *= noiseDecay;
 	}
-	logprob = getTotalLogProb(result, helpers);
+	logprob = getTotalLogProbNoTrees(result, helpers);
 	Logger::Log.log(Logger::LogLevel::DetailedDebugInfo) << "final non-normalized log likelihood sum " << logprob << std::endl;
 }
 
@@ -837,11 +1042,82 @@ std::unordered_map<size_t, bool> parseForcedPhases(const std::unordered_map<std:
 	return result;
 }
 
+void extendTreeComponents(EMResult& output, const EMHelperVariables& helpers)
+{
+	std::vector<std::pair<size_t, bool>> checkVariants;
+	std::vector<std::pair<size_t, bool>> checkCells;
+	std::vector<bool> visitedVariants;
+	std::vector<bool> visitedCells;
+	visitedCells.resize(helpers.numCells(), true);
+	visitedVariants.resize(helpers.numVariants(), true);
+	for (size_t cell = 0; cell < helpers.numCells(); cell++)
+	{
+		if (!helpers.treeComponentCells[cell]) continue;
+		visitedCells[cell] = false;
+	}
+	for (size_t variant = 0; variant < helpers.numVariants(); variant++)
+	{
+		if (!helpers.treeComponentVariants[variant]) continue;
+		visitedVariants[variant] = false;
+	}
+	if (helpers.treeComponentSeedVariants.size() > 0)
+	{
+		for (size_t variant : helpers.treeComponentSeedVariants)
+		{
+			checkVariants.emplace_back(variant, true);
+		}
+	}
+	for (size_t i = 0; i < helpers.numVariants(); i++)
+	{
+		if (helpers.allCellsPerVariant[i].size() == helpers.activeCellsPerVariant[i].size()) continue;
+		for (auto t : helpers.allCellsPerVariant[i])
+		{
+			size_t cell = std::get<0>(t);
+			if (visitedCells[cell]) continue;
+			checkCells.emplace_back(cell, (std::get<2>(t) > 0) ^ output.variantIsMatRef[i]);
+		}
+	}
+	while (checkCells.size() > 0 || checkVariants.size() > 0)
+	{
+		if (checkVariants.size() > 0)
+		{
+			auto top = checkVariants.back();
+			checkVariants.pop_back();
+			if (visitedVariants[top.first]) continue;
+			visitedVariants[top.first] = true;
+			output.variantIsMatRef[top.first] = top.second;
+			for (auto t : helpers.allCellsPerVariant[top.first])
+			{
+				size_t cell = std::get<0>(t);
+				if (visitedCells[cell]) continue;
+				checkCells.emplace_back(cell, (std::get<2>(t) > 0) ^ output.variantIsMatRef[top.first]);
+			}
+			output.variantEscapeFraction[top.first] = escapeBoundary;
+		}
+		if (checkCells.size() > 0)
+		{
+			auto top = checkCells.back();
+			checkCells.pop_back();
+			if (visitedCells[top.first]) continue;
+			visitedCells[top.first] = true;
+			output.cellIsMatActive[top.first] = top.second;
+			for (auto t : helpers.allVariantsPerCell[top.first])
+			{
+				size_t variant = std::get<0>(t);
+				if (visitedVariants[variant]) continue;
+				checkVariants.emplace_back(variant, (std::get<2>(t) > 0) ^ output.cellIsMatActive[top.first]);
+			}
+			output.cellEscapeFraction[top.first] = escapeBoundary;
+		}
+	}
+}
+
 EMOutput runEM(const std::vector<CellMatch>& cellMatches, const std::unordered_map<std::string, bool>& forcedPhases, const size_t randomSeed, const double initialNoiseMagnitude, const double noiseDecay, const size_t numTries, const std::vector<std::tuple<size_t, size_t, double>>& regionWeights)
 {
 	double bestScore = -100000.0;
 	Logger::Log.log(Logger::LogLevel::DebugInfo) << "get helper variables" << std::endl;
 	EMHelperVariables helpers = getHelpers(cellMatches, regionWeights);
+	Logger::Log.log(Logger::LogLevel::DetailedDebugInfo) << helpers.treeComponentCells.size() << " tree component cells, " << helpers.treeComponentVariants.size() << " tree component variants, " << helpers.treeComponentSeedVariants.size() << " seed variants" << std::endl;
 	EMResult bestResult;
 	std::unordered_map<size_t, bool> parsedForcedPhases = parseForcedPhases(forcedPhases, helpers);
 	for (size_t iteration = 0; iteration < numTries; iteration++)
@@ -854,7 +1130,7 @@ EMOutput runEM(const std::vector<CellMatch>& cellMatches, const std::unordered_m
 		initializeRandomly(result, parsedForcedPhases, randomSeedHere);
 		Logger::Log.log(Logger::LogLevel::DebugInfo) << "run EM" << std::endl;
 		getMaximumLikelihoodEM(result, cellMatches, parsedForcedPhases, helpers, randomSeedHere, initialNoiseMagnitude, noiseDecay);
-		double score = getTotalLogProb(result, helpers);
+		double score = getTotalLogProbNoTrees(result, helpers);
 		Logger::Log.log(Logger::LogLevel::DebugInfo) << "got score " << score << std::endl;
 		if (iteration == 0 || score > bestScore)
 		{
@@ -863,7 +1139,10 @@ EMOutput runEM(const std::vector<CellMatch>& cellMatches, const std::unordered_m
 			bestResult = result;
 		}
 	}
-	Logger::Log.log(Logger::LogLevel::Always) << "best score " << bestScore << std::endl;
+	Logger::Log.log(Logger::LogLevel::DebugInfo) << "best EM score before acyclic extension " << bestScore << std::endl;
+	extendTreeComponents(bestResult, helpers);
+	double finalScore = getTotalLogProb(bestResult, helpers);
+	Logger::Log.log(Logger::LogLevel::Always) << "best score " << finalScore << std::endl;
 	EMOutput output;
 	std::swap(output.result, bestResult);
 	std::swap(output.helpers, helpers);

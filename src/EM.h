@@ -38,6 +38,14 @@ public:
 	std::vector<double> variantWeight;
 	std::vector<std::vector<std::tuple<size_t, size_t, size_t>>> activeCellsPerVariant; // cell, refCount, altCount
 	std::vector<std::vector<std::tuple<size_t, size_t, size_t>>> activeVariantsPerCell; // variant, refCount, altCount
+	std::vector<std::vector<std::tuple<size_t, size_t, size_t>>> allCellsPerVariant; // cell, refCount, altCount
+	std::vector<std::vector<std::tuple<size_t, size_t, size_t>>> allVariantsPerCell; // cell, refCount, altCount
+	std::vector<size_t> treeComponentSeedVariants;
+	std::vector<bool> treeComponentVariants;
+	std::vector<bool> treeComponentCells;
+	std::vector<size_t> variantExtraTreeComponentMatches;
+	std::vector<size_t> cellExtraTreeComponentMatches;
+	size_t totalCoverage;
 	size_t numVariants() const;
 	size_t numCells() const;
 };

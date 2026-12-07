@@ -467,7 +467,7 @@ void writeResultsSummary(const std::string filename, const bool phasesAreMatPat,
 	}
 	for (size_t i = 0; i < output.helpers.numVariants(); i++)
 	{
-		for (const auto& t : output.helpers.activeCellsPerVariant[i])
+		for (const auto& t : output.helpers.allCellsPerVariant[i])
 		{
 			totalASE += std::get<1>(t);
 			totalASE += std::get<2>(t);
@@ -496,7 +496,7 @@ void writeResultsSummary(const std::string filename, const bool phasesAreMatPat,
 	for (size_t i = 0; i < output.helpers.numCells(); i++)
 	{
 		if (output.additions.cellActiveConfidence[i] < 2) continue;
-		for (auto t : output.helpers.activeVariantsPerCell[i])
+		for (auto t : output.helpers.allVariantsPerCell[i])
 		{
 			if (output.additions.variantPhaseConfidence[std::get<0>(t)] < 2) continue;
 			if (output.result.cellIsMatActive[i] == output.result.variantIsMatRef[std::get<0>(t)])
