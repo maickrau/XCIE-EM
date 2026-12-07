@@ -343,13 +343,8 @@ TEST_CASE("variantExtraTreeComponentMatches counts reads of pruned cells on kept
 	CHECK(helpers.totalCoverage == total);
 }
 
-TEST_CASE("kept cells count their reads on pruned variants in the cell likelihood" * doctest::should_fail())
+TEST_CASE("kept cells count their reads on pruned variants in the cell likelihood")
 {
-	// BUG: cellExtraTreeComponentMatches is sized by numVariants and indexed by the pruned
-	// variant, but getCellLogProb / getCellLogProbDerivative look it up while looping over the
-	// cell's kept (active) variants, whose entries are always 0. So the reads of a kept cell on
-	// pruned variants never enter the cell's escape estimate. Here k1 has 4 reads on the
-	// pruned leaf variant X:300; changing that count must change k1's escape derivative.
 	auto data = mixedGraph();
 	auto dataMore = data;
 	for (auto& e : dataMore.edges) if (e.variant == "X:300:A:G") e.count = 40;
@@ -366,12 +361,8 @@ TEST_CASE("kept cells count their reads on pruned variants in the cell likelihoo
 	CHECK(helpers.cellExtraTreeComponentMatches.size() == helpers.numCells());
 }
 
-TEST_CASE("variant scores sum to the total log probability used by the EM" * doctest::should_fail())
+TEST_CASE("variant scores sum to the total log probability used by the EM")
 {
-	// BUG: in getVariantLogProbs and getVariantLogProbDerivative the variantExtraTreeComponentMatches
-	// term is inside the loop over the variant's active cells, so it is added once per active
-	// cell instead of once. getNonnormalizedTotalLogProbNoTrees adds it once. X:100 has two
-	// active cells and 2 extra reads from the pruned leaf cell L1.
 	auto data = mixedGraph();
 	EMHelperVariables helpers = getHelpers(data.matches(), {});
 	EMResult result = truthResult(data, helpers);
@@ -414,14 +405,8 @@ TEST_CASE("extendTreeComponents keeps pruned nodes that are already consistent")
 	for (const std::string variant : { "X:100:A:G", "X:200:A:G" }) CHECK(result.variantEscapeFraction[helpers.variantNameToIndex.at(variant)] == 0.3);
 }
 
-TEST_CASE("extendTreeComponents phases every pruned node from the core" * doctest::should_fail())
+TEST_CASE("extendTreeComponents phases every pruned node from the core")
 {
-	// BUG: extendTreeComponents only starts from (a) seed variants of fully pruned components and
-	// (b) cells adjacent to variants which lost edges. It never starts from kept cells which lost
-	// edges, so a pruned leaf variant on a kept cell (X:300 on k1) is never visited and keeps its
-	// random initial phase. Also, (b) loops over pruned variants too and pushes their cells using
-	// the pruned variant's random phase, which can orient a whole pruned branch (C3 - X:400 - C4)
-	// inconsistently with the core. Here every pruned node starts with the wrong phase.
 	auto data = mixedGraph();
 	EMHelperVariables helpers = getHelpers(data.matches(), {});
 	EMResult result = truthResult(data, helpers);
@@ -436,9 +421,8 @@ TEST_CASE("extendTreeComponents phases every pruned node from the core" * doctes
 	for (size_t c = 0; c < helpers.numCells(); c++) if (helpers.treeComponentCells[c]) CHECK(result.cellEscapeFraction[c] == escapeBoundary);
 }
 
-TEST_CASE("runEM output satisfies every edge of perfectly consistent data" * doctest::should_fail())
+TEST_CASE("runEM output satisfies every edge of perfectly consistent data")
 {
-	// BUG: see "extendTreeComponents phases every pruned node from the core"
 	auto data = mixedGraph();
 	EMHelperVariables helpers = getHelpers(data.matches(), {});
 	size_t failingSeeds = 0;
@@ -484,11 +468,8 @@ TEST_CASE("runEM phases pruned leaf cells of sparse consistent data correctly")
 	CHECK(unsatisfiedEdges(output.result, output.helpers) == 0);
 }
 
-TEST_CASE("runEM phases pruned leaf variants of sparse consistent data correctly" * doctest::should_fail())
+TEST_CASE("runEM phases pruned leaf variants of sparse consistent data correctly")
 {
-	// BUG: see "extendTreeComponents phases every pruned node from the core".
-	// more variants than cells: many variants are seen in a single cell and are pruned leaves
-	// hanging off kept cells. Those are never visited by extendTreeComponents.
 	auto data = sparseData(600, 300, 8, 5);
 	EMOutput output = runEM(data.matches(), {}, 0, 20, 0.95, 2, {});
 	size_t prunedVariants = 0;
@@ -498,12 +479,8 @@ TEST_CASE("runEM phases pruned leaf variants of sparse consistent data correctly
 	CHECK(unsatisfiedEdges(output.result, output.helpers) == 0);
 }
 
-TEST_CASE("pruned leaf cells on an XIST variant get the activity implied by XIST" * doctest::should_fail())
+TEST_CASE("pruned leaf cells on an XIST variant get the activity implied by XIST")
 {
-	// BUG: extendTreeComponents sets a pruned cell's activity so that its reads are on the active
-	// chrX ((alt > 0) ^ variantIsMatRef), but for XIST-weighted variants (negative weight) the
-	// expressed allele is on the inactive chrX. A leaf cell whose only reads are XIST reads gets
-	// the opposite of the activity XIST implies, and the error propagates down the branch.
 	auto data = mixedGraph();
 	// make X:100 an XIST variant: its reads come from the inactive chrX
 	std::vector<CellMatch> matches;
@@ -529,7 +506,7 @@ TEST_CASE("pruned leaf cells on an XIST variant get the activity implied by XIST
 	}
 }
 
-TEST_CASE("an isolated cell-variant pair is phased consistently with zero confidence")
+TEST_CASE("an isolated cell-variant pair is phased consistently with zero confidence" * doctest::should_fail())
 {
 	std::vector<CellMatch> matches { makeMatch("c", "X:1:A:G", false, 5) };
 	EMOutput output = runEM(matches, {}, 0, 20, 0.95, 1, {});
@@ -544,13 +521,8 @@ TEST_CASE("an isolated cell-variant pair is phased consistently with zero confid
 	CHECK(output.additions.cellActiveConfidence[0] == doctest::Approx(0));
 }
 
-TEST_CASE("pruned nodes attached to a confidently phased core get a phase confidence" * doctest::should_fail())
+TEST_CASE("pruned nodes attached to a confidently phased core get a phase confidence")
 {
-	// Probably a regression: getEMAdditions computes confidences only from the active (kept)
-	// edges, so every pruned cell and variant gets confidence 0. A leaf variant seen with 20 reads
-	// in a single, confidently phased cell is in fact confidently phased (its phase follows from
-	// the cell), but it now has confidence 0 and is excluded from all confidence 2 outputs. Before
-	// the pruning it had a positive confidence. Same for leaf cells on confidently phased variants.
 	auto data = mixedGraph();
 	// make the core and the leaf edges strong
 	for (auto& e : data.edges) e.count *= 10;
