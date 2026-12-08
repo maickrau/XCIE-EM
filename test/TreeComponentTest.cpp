@@ -533,4 +533,164 @@ TEST_CASE("pruned nodes attached to a confidently phased core get a phase confid
 	CHECK(output.additions.cellActiveConfidence[h.cellNameToIndex.at("L1")] > 2);
 }
 
+
+namespace
+{
+
+// like unsatisfiedEdges, but on XIST-weighted variants (negative weight) the expressed allele
+// must be on the inactive chrX
+size_t unsatisfiedEdgesWithXIST(const EMResult& result, const EMHelperVariables& helpers)
+{
+	size_t count = 0;
+	for (size_t cell = 0; cell < helpers.numCells(); cell++)
+	{
+		for (const auto& edge : helpers.allVariantsPerCell[cell])
+		{
+			const size_t variant = std::get<0>(edge);
+			bool refOnExpressed = result.variantIsMatRef[variant] == result.cellIsMatActive[cell];
+			if (helpers.variantWeight[variant] < 0) refOnExpressed = !refOnExpressed;
+			if (refOnExpressed ? std::get<2>(edge) != 0 : std::get<1>(edge) != 0) count += 1;
+		}
+	}
+	return count;
+}
+
+// matches where XIST variants (given by name) are expressed from the inactive chrX
+std::vector<CellMatch> matchesWithXIST(const ConsistentData& data, const std::set<std::string>& xistVariants)
+{
+	std::vector<CellMatch> matches;
+	for (const auto& e : data.edges)
+	{
+		bool refOnActive = data.variantIsMatRef.at(e.variant) == data.cellIsMatActive.at(e.cell);
+		bool expressedIsRef = xistVariants.count(e.variant) ? !refOnActive : refOnActive;
+		matches.push_back(makeMatch(e.cell, e.variant, !expressedIsRef, e.count));
+	}
+	return matches;
+}
+
+}
+
+TEST_CASE("XIST flip is applied along pruned branches, not only at their roots" * doctest::should_fail())
+{
+	// BUG: extendTreeComponents applies the XIST flip when pushing the roots of pruned branches,
+	// but the propagation inside the while loop still uses (alt > 0) ^ phase without the flip.
+	// A pruned XIST variant therefore passes the wrong activity on to its pruned cells.
+	auto data = mixedGraph();
+	// the chain C3 - X:400 - C4 hangs off the kept variant X:200. Make X:400 an XIST variant.
+	std::vector<std::tuple<size_t, size_t, double>> weights { std::make_tuple<size_t, size_t, double>(350, 450, -1) };
+	auto matches = matchesWithXIST(data, { "X:400:A:G" });
+	EMHelperVariables helpers = getHelpers(matches, weights);
+	REQUIRE(helpers.variantWeight[helpers.variantNameToIndex.at("X:400:A:G")] == -1);
+	REQUIRE(helpers.treeComponentVariants[helpers.variantNameToIndex.at("X:400:A:G")]);
+	REQUIRE(helpers.treeComponentCells[helpers.cellNameToIndex.at("C4")]);
+	EMResult result = truthResult(data, helpers);
+	extendTreeComponents(result, helpers);
+	CHECK(unsatisfiedEdgesWithXIST(result, helpers) == 0);
+	CHECK(result.cellIsMatActive[helpers.cellNameToIndex.at("C4")] == data.cellIsMatActive.at("C4"));
+	SUBCASE("in a fully pruned component started from a seed")
+	{
+		// isolated path JV1 - J1 - JV2 - J2 with JV1 as XIST
+		std::vector<std::tuple<size_t, size_t, double>> weights2 { std::make_tuple<size_t, size_t, double>(550, 650, -1) };
+		auto matches2 = matchesWithXIST(data, { "X:600:A:G" });
+		EMHelperVariables helpers2 = getHelpers(matches2, weights2);
+		EMResult result2 = truthResult(data, helpers2);
+		extendTreeComponents(result2, helpers2);
+		CHECK(unsatisfiedEdgesWithXIST(result2, helpers2) == 0);
+	}
+}
+
+TEST_CASE("kept cells count weighted reads on pruned PAR and XIST variants" * doctest::should_fail())
+{
+	// BUG: cellExtraTreeComponentMatches is now a weighted double (count * variantWeight), but it is
+	// passed to logprob / logprobDerivativeCe which take the count as size_t, so it's truncated:
+	// 4 reads on a pruned PAR variant (weight 0.1) give 0.4, truncated to 0 reads. XIST variants
+	// have weight -1, so their reads are subtracted from the cell's other pruned reads, and when
+	// the sum is negative it is skipped entirely. The pruned reads of a kept cell are always on
+	// the chrX which the model treats as expressed (the variant is phased to agree), so they
+	// should count with |weight|.
+	auto data = mixedGraph();
+	const size_t pruned = 4; // reads of k1 on the pruned leaf variant X:300
+	auto derivativeContribution = [&](double weight)
+	{
+		std::vector<std::tuple<size_t, size_t, double>> weights;
+		if (weight != 1) weights.emplace_back(250, 350, weight);
+		auto matches = weight < 0 ? matchesWithXIST(data, { "X:300:A:G" }) : data.matches();
+		EMHelperVariables helpers = getHelpers(matches, weights);
+		REQUIRE(helpers.treeComponentVariants[helpers.variantNameToIndex.at("X:300:A:G")]);
+		const size_t k1 = helpers.cellNameToIndex.at("k1");
+		EMResult result = truthResult(data, helpers);
+		std::vector<bool> ignoreNothing(helpers.numVariants(), false);
+		double with = getCellLogProbDerivative(result, helpers, k1, 0.3, true, ignoreNothing);
+		helpers.cellExtraTreeComponentMatches[k1] = 0;
+		double without = getCellLogProbDerivative(result, helpers, k1, 0.3, true, ignoreNothing);
+		return with - without;
+	};
+	double full = derivativeContribution(1);
+	REQUIRE(full < 0);
+	INFO("contribution of ", pruned, " unweighted reads: ", full);
+	CHECK(derivativeContribution(0.1) == doctest::Approx(0.1 * full));
+	CHECK(derivativeContribution(-1) == doctest::Approx(full));
+}
+
+TEST_CASE("output helpers don't count pruned reads twice" * doctest::should_fail())
+{
+	// BUG: runEM copies allCellsPerVariant / allVariantsPerCell into the active lists before
+	// getEMAdditions, so the pruned edges are now included directly, but the extra-match terms
+	// (variantExtraTreeComponentMatches, cellExtraTreeComponentMatches) are still added on top.
+	// The pruned reads are counted twice in the escape estimates, confidence intervals and
+	// confidences in getEMAdditions, and in any later getVariantLogProbs / getCellLogProb call
+	// on output.helpers. Per-variant and per-cell scores should then sum to the total.
+	auto data = mixedGraph();
+	EMOutput output = runEM(data.matches(), {}, 0, 20, 0.95, 1, {});
+	const auto& h = output.helpers;
+	double variantSum = 0;
+	for (size_t v = 0; v < h.numVariants(); v++) variantSum += getVariantLogProbs(output.result, h, v, output.result.variantEscapeFraction[v], output.result.variantIsMatRef[v]);
+	std::vector<bool> ignoreNothing(h.numVariants(), false);
+	double cellSum = 0;
+	for (size_t c = 0; c < h.numCells(); c++) cellSum += getCellLogProb(output.result, h, c, output.result.cellEscapeFraction[c], output.result.cellIsMatActive[c], ignoreNothing);
+	double total = getTotalLogProb(output.result, h);
+	CHECK(variantSum == doctest::Approx(total));
+	CHECK(cellSum == doctest::Approx(total));
+}
+
+TEST_CASE("the EM objective includes the reads of kept cells on pruned variants" * doctest::should_fail())
+{
+	// BUG (minor): maximizeCellStates optimizes Ce with getCellLogProb, which includes the kept
+	// cell's reads on pruned variants (cellExtraTreeComponentMatches), but the EM objective
+	// getTotalLogProbNoTrees only adds the pruned cells' reads on kept variants
+	// (variantExtraTreeComponentMatches). The cell updates and the objective used for convergence
+	// logging and for picking the best of several runs disagree, so per-cell scores don't sum to it.
+	auto data = mixedGraph();
+	EMHelperVariables helpers = getHelpers(data.matches(), {});
+	EMResult result = truthResult(data, helpers);
+	std::vector<bool> ignoreNothing(helpers.numVariants(), false);
+	double cellSum = 0;
+	for (size_t c = 0; c < helpers.numCells(); c++) cellSum += getCellLogProb(result, helpers, c, result.cellEscapeFraction[c], result.cellIsMatActive[c], ignoreNothing);
+	CHECK(cellSum == doctest::Approx(getTotalLogProbNoTrees(result, helpers)));
+}
+
+TEST_CASE("leaf cells don't add to the phase confidence of the variant they were phased from" * doctest::should_fail())
+{
+	// BUG (design): getEMAdditions now uses all edges, so a kept variant's confidence includes its
+	// pruned leaf cells. Their activity was derived from the variant itself in extendTreeComponents,
+	// so they agree with it by construction and carry no information about its phase, but each one
+	// adds its reads to the confidence. The isolated cell-variant pair test shows the same thing:
+	// a lone pair with 5 reads gets confidence 3.47 for both. Adding 10 leaf cells to X:100 should
+	// not change its confidence much.
+	auto data = mixedGraph();
+	auto withLeaves = data;
+	for (size_t i = 0; i < 10; i++)
+	{
+		std::string cell = "leaf" + std::to_string(i);
+		withLeaves.cellIsMatActive[cell] = i % 2 == 0;
+		withLeaves.edges.push_back({ cell, "X:100:A:G", 3 });
+	}
+	EMOutput output = runEM(data.matches(), {}, 0, 20, 0.95, 2, {});
+	EMOutput outputLeaves = runEM(withLeaves.matches(), {}, 0, 20, 0.95, 2, {});
+	double confidence = output.additions.variantPhaseConfidence[output.helpers.variantNameToIndex.at("X:100:A:G")];
+	double confidenceLeaves = outputLeaves.additions.variantPhaseConfidence[outputLeaves.helpers.variantNameToIndex.at("X:100:A:G")];
+	INFO("without leaves ", confidence, " with leaves ", confidenceLeaves);
+	CHECK(confidenceLeaves < confidence + 1);
+}
+
 }
