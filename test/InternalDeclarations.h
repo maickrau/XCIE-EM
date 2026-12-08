@@ -82,10 +82,11 @@ double getTotalLogProb(const EMResult& result, const EMHelperVariables& helpers,
 double getTotalLogProb(const EMResult& result, const EMHelperVariables& helpers);
 std::pair<double, double> getVariantEscapeConfidenceInterval(const EMResult& result, const EMHelperVariables& helpers, const size_t variantIndex, const double escapePointEstimate, const bool matRef, const double confidenceIntervalWidth);
 std::pair<double, double> getCellEscapeConfidenceInterval(const EMResult& result, const EMHelperVariables& helpers, const size_t cellIndex, const double escapePointEstimate, const bool matActive, const double confidenceIntervalWidth, const std::vector<bool>& ignoreTheseVariantsForNow);
-void filterOutAcyclicBranches(std::vector<std::vector<std::tuple<size_t, size_t, size_t>>>& activeCellsPerVariant, std::vector<std::vector<std::tuple<size_t, size_t, size_t>>>& activeVariantsPerCell, std::vector<size_t>& treeComponentSeedVariants, std::vector<bool>& treeComponentVariants, std::vector<bool>& treeComponentCells);
+void filterOutAcyclicBranches(std::vector<std::vector<std::tuple<size_t, size_t, size_t>>>& activeCellsPerVariant, std::vector<std::vector<std::tuple<size_t, size_t, size_t>>>& activeVariantsPerCell, std::vector<size_t>& treeComponentSeedVariants, std::vector<bool>& treeComponentVariants, std::vector<bool>& treeComponentCells, const std::unordered_map<std::string, size_t>& variantNameToIndex, const std::unordered_map<std::string, bool>& forcedPhases);
 void extendTreeComponents(EMResult& output, const EMHelperVariables& helpers);
 double getNonnormalizedTotalLogProbNoTrees(const EMResult& result, const EMHelperVariables& helpers, const std::vector<bool>& ignoreTheseVariantsForNow);
 double getTotalLogProbNoTrees(const EMResult& result, const EMHelperVariables& helpers);
+EMHelperVariables getHelpers(const std::vector<CellMatch>& cellMatches, const std::vector<std::tuple<size_t, size_t, double>>& regionWeights, const std::unordered_map<std::string, bool>& forcedPhases);
 EMHelperVariables getHelpers(const std::vector<CellMatch>& cellMatches, const std::vector<std::tuple<size_t, size_t, double>>& regionWeights);
 void getMaximumLikelihoodEM(EMResult& result, const std::vector<CellMatch>& cellMatches, const std::unordered_map<size_t, bool>& forcedPhases, const EMHelperVariables& helpers, const size_t noiseSeed, const double initialNoiseMagnitude, const double noiseDecay);
 EMResult initializeResult(const EMHelperVariables& helpers);

@@ -44,7 +44,7 @@ public:
 	std::vector<bool> treeComponentVariants;
 	std::vector<bool> treeComponentCells;
 	std::vector<size_t> variantExtraTreeComponentMatches;
-	std::vector<double> cellExtraTreeComponentMatches; // double to handle weights
+	std::vector<std::vector<std::pair<size_t, double>>> cellExtraTreeComponentMatches;
 	size_t totalCoverage;
 	size_t numVariants() const;
 	size_t numCells() const;
